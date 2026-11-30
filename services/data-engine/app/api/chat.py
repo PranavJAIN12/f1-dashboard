@@ -25,7 +25,7 @@ from fastapi.responses import StreamingResponse
 from mcp import Client
 from pydantic import BaseModel, Field, model_validator
 
-from app import ollama
+from app import ollama, rag
 from app.mcp.server import mcp
 
 log = logging.getLogger("apex.chat")
@@ -77,6 +77,13 @@ async def run_chat(request: ChatRequest) -> AsyncIterator[dict[str, Any]]:
     """The tool-calling loop. Yields (event, data) pairs."""
     model = request.model or ollama.OLLAMA_MODEL
     convo: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM_PROMPT.format(today=date.today().isoformat())}]
+
+    # RAG hook: no-op until app/rag.py's retrieve() is implemented (it returns [] by default).
+    chunks = rag.retrieve(request.messages[-1].content)
+    if chunks:
+        context = "\n\n".join(f"[{c.source}] {c.text}" for c in chunks)
+        convo.append({"role": "system", "content": f"Relevant retrieved context:\n{context}"})
+
     convo += [m.model_dump() for m in request.messages]
 
     async with Client(mcp) as tool_client, ollama.new_client() as http:

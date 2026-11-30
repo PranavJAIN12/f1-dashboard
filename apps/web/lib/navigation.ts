@@ -2,6 +2,7 @@ import {
     Activity,
     BookOpen,
     ChartColumn,
+    MessageSquare,
     Flag,
     GitCompareArrows,
     LayoutDashboard,
@@ -20,6 +21,7 @@ export const primaryNav: NavItem[] = [
     { label: "Telemetry", href: "/telemetry", icon: Activity },
     { label: "Analytics", href: "/analytics", icon: ChartColumn },
     { label: "Live", href: "/live", icon: Radio },
+    { label: "Chat", href: "/chat", icon: MessageSquare },
     { label: "Guide", href: "/guide", icon: BookOpen },
 ];
 
