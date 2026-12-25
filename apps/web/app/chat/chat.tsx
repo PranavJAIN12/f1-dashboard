@@ -26,7 +26,7 @@ import {
     type ChatSource,
 } from "@/lib/chat";
 import { type UiMessage } from "@/lib/chat-types";
-import { ContextRing } from "./context-ring";
+import { ContextRing, type ContextUsage } from "./context-ring";
 import { Markdown } from "./markdown";
 import { ToolChip } from "./tool-chip";
 
@@ -48,12 +48,17 @@ function statusLabel(m: UiMessage): string | null {
     return m.thinking || m.tools.length > 0 ? null : "Working…";
 }
 
-// Tokens the next request will carry: Ollama's own count from the last reply when known,
-// otherwise a rough characters/4 estimate.
-function contextTokens(messages: UiMessage[]): number {
+// Ollama's own token counts from the last reply; the next message carries only the text of the
+// conversation (tool results are not resent), estimated here at about 4 characters per token.
+function contextUsage(messages: UiMessage[], limit: number): ContextUsage {
     const last = [...messages].reverse().find((m) => m.usage && m.usage.promptTokens > 0);
-    if (last?.usage) return last.usage.promptTokens + last.usage.completionTokens;
-    return Math.round(messages.reduce((sum, m) => sum + m.text.length, 0) / 4);
+    return {
+        promptTokens: last?.usage?.promptTokens ?? 0,
+        completionTokens: last?.usage?.completionTokens ?? 0,
+        carriedTokens: Math.round(messages.reduce((sum, m) => sum + m.text.length, 0) / 4),
+        limit,
+        measured: !!last,
+    };
 }
 
 export function Chat({ engineUrl }: { engineUrl: string }) {
@@ -221,7 +226,7 @@ export function Chat({ engineUrl }: { engineUrl: string }) {
                         {busy ? "Generating…" : "Local model · Ollama"}
                     </span>
                     <div className="flex items-center gap-3">
-                        <ContextRing used={contextTokens(messages)} limit={numCtx} />
+                        <ContextRing usage={contextUsage(messages, numCtx)} />
                         <Button
                             variant="ghost"
                             size="sm"
