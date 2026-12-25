@@ -45,7 +45,13 @@ Tool definitions live in `services/data-engine/app/mcp/server.py` (19 tools: rac
 analytics, telemetry). Responses are returned in full, never truncated. See `app/mcp/client.py` for the
 in-process HTTP bridge.
 
-#### Chat endpoint (Ollama + MCP tools, streamed)
+#### Chat endpoint (Ollama + MCP tools + RAG, streamed)
+
+Besides live data from the MCP tools, the assistant retrieves general F1 knowledge (rules, scoring,
+tyres, strategy, glossary, dashboard info) from the Markdown files in `services/data-engine/knowledge/`
+(one chunk per `# Heading`; add or edit files there and restart). Retrieval uses Ollama embeddings and
+falls back to keyword search if the embedding model is not pulled. Used excerpts are streamed as a
+`sources` event and shown as citations in the chat UI.
 
 The FastAPI app also serves a chat endpoint that runs a local Ollama model with the MCP tools and
 streams everything as server-sent events.
@@ -83,6 +89,8 @@ silently when it is exceeded.
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama server            |
 | `OLLAMA_MODEL`    | `gpt-oss:20b`            | Default chat model       |
 | `OLLAMA_NUM_CTX`  | `32768`                  | Context window in tokens |
+| `RAG_EMBED_MODEL` | `nomic-embed-text`       | Ollama embedding model for RAG (`ollama pull nomic-embed-text`) |
+| `RAG_MIN_SIMILARITY` | `0.5`                 | Minimum cosine similarity for a knowledge chunk to be used |
 
 ### Frontend
 

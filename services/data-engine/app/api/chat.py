@@ -6,6 +6,7 @@ GET  /api/v1/chat/status
 The browser sends the conversation so far; the server runs the tool-calling loop against the
 MCP server and streams everything as it happens. Event types (`event:` name, JSON `data:`):
 
+  sources      {"sources": [{"source", "score"}]}       knowledge-base excerpts given to the model (RAG)
   token        {"content": str}                         answer text delta
   thinking     {"content": str}                         reasoning delta (models that expose it)
   tool_call    {"id", "name", "arguments"}              the model asked for a tool
@@ -41,6 +42,11 @@ Answer using the tools provided; they return real OpenF1 data for completed sess
 - Prefer the smallest tool that answers the question. Telemetry tools return very large responses; use them only when the user asks about telemetry.
 - If a tool returns an error, read it, fix the arguments and try again, or explain the limitation.
 - Lap times are in seconds. Keep answers concise and cite the race and session you used."""
+
+RAG_PROMPT = """Knowledge base excerpts relevant to the question (rules, strategy, terminology, dashboard info):
+{context}
+
+Use them for general F1 knowledge and mention the topic when you rely on them. They are not race data: results and statistics must still come from the tools."""
 
 
 class ChatMessage(BaseModel):
@@ -78,11 +84,18 @@ async def run_chat(request: ChatRequest) -> AsyncIterator[dict[str, Any]]:
     model = request.model or ollama.OLLAMA_MODEL
     convo: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM_PROMPT.format(today=date.today().isoformat())}]
 
-    # RAG hook: no-op until app/rag.py's retrieve() is implemented (it returns [] by default).
-    chunks = rag.retrieve(request.messages[-1].content)
+    # RAG: ground general F1 knowledge (rules, strategy, glossary) in the knowledge base.
+    # The previous user turn is included so short follow-ups ("and in the wet?") still retrieve well.
+    user_turns = [m.content for m in request.messages if m.role == "user"]
+    try:
+        chunks = await rag.retrieve(" ".join(user_turns[-2:]))
+    except Exception:
+        log.exception("RAG retrieval failed; continuing without context")
+        chunks = []
     if chunks:
-        context = "\n\n".join(f"[{c.source}] {c.text}" for c in chunks)
-        convo.append({"role": "system", "content": f"Relevant retrieved context:\n{context}"})
+        context = "\n\n".join(f"[{c.source}]\n{c.text}" for c in chunks)
+        convo.append({"role": "system", "content": RAG_PROMPT.format(context=context)})
+        yield "sources", {"sources": [{"source": c.source, "score": c.score} for c in chunks]}
 
     convo += [m.model_dump() for m in request.messages]
 

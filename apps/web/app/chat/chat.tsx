@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Bot, ChevronDown, SendHorizontal, User, Wrench } from "lucide-react";
+import { BookOpen, Bot, ChevronDown, SendHorizontal, User, Wrench } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { StateMessage } from "@/components/data-state";
 import { cn } from "@/lib/utils";
-import { fetchChatStatus, streamChat, type ChatMessage } from "@/lib/chat";
+import { fetchChatStatus, streamChat, type ChatMessage, type ChatSource } from "@/lib/chat";
 
 type ToolEvent = {
     id: string;
@@ -21,6 +21,7 @@ type UiMessage = {
     role: "user" | "assistant";
     text: string;
     tools: ToolEvent[];
+    sources?: ChatSource[];
     pending?: boolean;
     error?: string;
 };
@@ -96,6 +97,9 @@ export function Chat({ engineUrl }: { engineUrl: string }) {
                 case "token":
                     answer += event.content;
                     update({ text: answer });
+                    break;
+                case "sources":
+                    update({ sources: event.sources });
                     break;
                 case "tool_call":
                     setMessages((prev) =>
@@ -198,6 +202,7 @@ export function Chat({ engineUrl }: { engineUrl: string }) {
                                     {m.text || (m.pending && "…")}
                                 </p>
                             )}
+                            {m.sources && m.sources.length > 0 && <Sources sources={m.sources} />}
                             {m.error && (
                                 <StateMessage tone="failure" title="Could not answer" bare>
                                     {m.error}
@@ -298,6 +303,20 @@ function ToolChip({ tool }: { tool: ToolEvent }) {
                     )}
                 </div>
             )}
+        </div>
+    );
+}
+
+// Knowledge-base excerpts (RAG) the assistant was given for this answer.
+function Sources({ sources }: { sources: ChatSource[] }) {
+    return (
+        <div className="flex flex-wrap items-center gap-1.5 text-[0.7rem] text-muted-foreground">
+            <BookOpen className="h-3.5 w-3.5 shrink-0" aria-label="Sources" />
+            {sources.map((s) => (
+                <span key={s.source} className="rounded border bg-card px-1.5 py-0.5">
+                    {s.source}
+                </span>
+            ))}
         </div>
     );
 }

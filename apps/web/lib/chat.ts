@@ -7,8 +7,8 @@
 // MCP: the backend already runs the tool-calling loop against the F1 MCP tools and streams
 // `tool_call` / `tool_result` events below; nothing further is needed here to surface them.
 //
-// RAG: once app/rag.py (data engine) retrieves context for a query, it is folded into the
-// conversation server-side before the model call — no new event type or client change required.
+// RAG: the data engine retrieves knowledge-base excerpts for each question, folds them into the
+// model's context and announces them with a `sources` event, which the UI shows as citations.
 
 export type ChatRole = "user" | "assistant";
 
@@ -17,7 +17,10 @@ export type ChatMessage = {
     content: string;
 };
 
+export type ChatSource = { source: string; score: number };
+
 export type ChatEvent =
+    | { type: "sources"; sources: ChatSource[] }
     | { type: "token"; content: string }
     | { type: "thinking"; content: string }
     | { type: "tool_call"; id: string; name: string; arguments: unknown }
@@ -90,6 +93,16 @@ function parseSseBlock(block: string): ChatEvent | null {
     }
 
     switch (eventName) {
+        case "sources":
+            return {
+                type: "sources",
+                sources: Array.isArray(data.sources)
+                    ? data.sources.map((s: Partial<ChatSource>) => ({
+                          source: String(s.source ?? ""),
+                          score: Number(s.score ?? 0),
+                      }))
+                    : [],
+            };
         case "token":
             return { type: "token", content: String(data.content ?? "") };
         case "thinking":

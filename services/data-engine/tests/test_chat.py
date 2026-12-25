@@ -4,10 +4,18 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from app import ollama
+from app import ollama, rag
 from app.main import app
 
 client = TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def no_rag(monkeypatch):
+    async def none(query, **kwargs):
+        return []
+
+    monkeypatch.setattr(rag, "retrieve", none)
 
 RACE_REF = {
     "year": 2024, "round": 1, "meeting_key": 1229, "event_name": "Bahrain Grand Prix",
