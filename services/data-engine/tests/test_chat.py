@@ -4,10 +4,18 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from app import ollama
+from app import ollama, rag
 from app.main import app
 
 client = TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def no_rag(monkeypatch):
+    async def none(query, **kwargs):
+        return []
+
+    monkeypatch.setattr(rag, "retrieve", none)
 
 RACE_REF = {
     "year": 2024, "round": 1, "meeting_key": 1229, "event_name": "Bahrain Grand Prix",
@@ -93,3 +101,42 @@ def test_unreachable_ollama_streams_an_error_event(monkeypatch):
 @pytest.mark.parametrize("messages", [[], [{"role": "assistant", "content": "hi"}], [{"role": "user", "content": ""}]])
 def test_invalid_chat_requests_are_rejected(messages):
     assert client.post("/api/v1/chat", json={"messages": messages}).status_code == 422
+
+
+def test_sources_are_cited_only_when_the_answer_uses_them_and_usage_is_reported(monkeypatch):
+    async def chunks(query, **kwargs):
+        return [rag.RagChunk("DRS opens a flap.", "regulations › DRS", 0.7),
+                rag.RagChunk("Points are awarded.", "regulations › Points system", 0.62)]
+
+    monkeypatch.setattr(rag, "retrieve", chunks)
+    scripted_ollama(monkeypatch, [[
+        {"message": {"content": "DRS lets a driver open the rear wing flap."},
+         "done": True, "prompt_eval_count": 120, "eval_count": 30}]])
+    events = parse_sse(client.post("/api/v1/chat", json={"messages": [{"role": "user", "content": "DRS?"}]}).text)
+    sources = [d for e, d in events if e == "sources"][0]["sources"]
+    assert [s["source"] for s in sources] == ["regulations › DRS"]
+    assert events[-1][1]["usage"] == {"prompt_tokens": 120, "completion_tokens": 30}
+
+
+def test_identical_tool_calls_are_served_from_cache(monkeypatch):
+    from app.api import chat as chat_module
+
+    chat_module._tool_cache.clear()
+    calls = []
+    monkeypatch.setattr("app.api.routes.results", lambda y, r, code="R": (calls.append(1), (RACE_REF, [ROW]))[1])
+    call = [{"message": {"tool_calls": [{"function": {"name": "get_session_results",
+                                                     "arguments": {"year": 2024, "round_number": 1}}}]}}]
+    final = [{"message": {"content": "ok"}, "done": True}]
+    scripted_ollama(monkeypatch, [call, final, call, final])
+    for _ in range(2):
+        client.post("/api/v1/chat", json={"messages": [{"role": "user", "content": "Bahrain 2024?"}]})
+    assert len(calls) == 1
+
+
+def test_suggestions_endpoint_returns_up_to_three_clean_questions(monkeypatch):
+    async def fake(model, prompt, **kwargs):
+        return {"suggestions": ["What about Monaco?", " ", "Who got fastest lap?", "a", "b"]}
+
+    monkeypatch.setattr(ollama, "complete_json", fake)
+    res = client.post("/api/v1/chat/suggestions", json={"messages": [{"role": "user", "content": "hi"}]})
+    assert res.json() == {"suggestions": ["What about Monaco?", "Who got fastest lap?", "a"]}
