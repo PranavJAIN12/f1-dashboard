@@ -7,8 +7,8 @@
 // MCP: the backend already runs the tool-calling loop against the F1 MCP tools and streams
 // `tool_call` / `tool_result` events below; nothing further is needed here to surface them.
 //
-// RAG: once app/rag.py (data engine) retrieves context for a query, it is folded into the
-// conversation server-side before the model call — no new event type or client change required.
+// RAG: the data engine retrieves knowledge-base excerpts for each question, folds them into the
+// model's context and announces them with a `sources` event, which the UI shows as citations.
 
 export type ChatRole = "user" | "assistant";
 
@@ -17,12 +17,17 @@ export type ChatMessage = {
     content: string;
 };
 
+export type ChatUsage = { promptTokens: number; completionTokens: number };
+
+export type ChatSource = { source: string; score: number };
+
 export type ChatEvent =
+    | { type: "sources"; sources: ChatSource[] }
     | { type: "token"; content: string }
     | { type: "thinking"; content: string }
     | { type: "tool_call"; id: string; name: string; arguments: unknown }
     | { type: "tool_result"; id: string; name: string; isError: boolean; content: string }
-    | { type: "done"; model: string; rounds: number }
+    | { type: "done"; model: string; rounds: number; usage: ChatUsage }
     | { type: "error"; message: string };
 
 export type StreamChatOptions = {
@@ -90,6 +95,16 @@ function parseSseBlock(block: string): ChatEvent | null {
     }
 
     switch (eventName) {
+        case "sources":
+            return {
+                type: "sources",
+                sources: Array.isArray(data.sources)
+                    ? data.sources.map((s: Partial<ChatSource>) => ({
+                          source: String(s.source ?? ""),
+                          score: Number(s.score ?? 0),
+                      }))
+                    : [],
+            };
         case "token":
             return { type: "token", content: String(data.content ?? "") };
         case "thinking":
@@ -114,6 +129,15 @@ function parseSseBlock(block: string): ChatEvent | null {
                 type: "done",
                 model: String(data.model ?? ""),
                 rounds: Number(data.rounds ?? 0),
+                usage: {
+                    promptTokens: Number(
+                        (data.usage as { prompt_tokens?: number } | undefined)?.prompt_tokens ?? 0,
+                    ),
+                    completionTokens: Number(
+                        (data.usage as { completion_tokens?: number } | undefined)
+                            ?.completion_tokens ?? 0,
+                    ),
+                },
             };
         case "error":
             return { type: "error", message: String(data.message ?? "Unknown error.") };
@@ -149,4 +173,25 @@ export async function fetchChatStatus(
         return { ok: false, message };
     }
     return { ok: true, status: body as ChatStatus };
+}
+
+// POST /api/v1/chat/suggestions — up to three follow-up questions; empty on any failure.
+export async function fetchSuggestions(
+    engineUrl: string,
+    messages: ChatMessage[],
+    signal?: AbortSignal,
+): Promise<string[]> {
+    try {
+        const res = await fetch(new URL("/api/v1/chat/suggestions", engineUrl), {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ messages }),
+            signal,
+        });
+        if (!res.ok) return [];
+        const body = (await res.json()) as { suggestions?: unknown };
+        return Array.isArray(body.suggestions) ? body.suggestions.map(String).slice(0, 3) : [];
+    } catch {
+        return [];
+    }
 }
