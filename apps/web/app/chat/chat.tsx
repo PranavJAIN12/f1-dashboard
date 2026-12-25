@@ -42,11 +42,10 @@ function toHistory(messages: UiMessage[]): ChatMessage[] {
     return messages.filter((m) => m.text.trim()).map((m) => ({ role: m.role, content: m.text }));
 }
 
-function statusLabel(m: UiMessage): string {
-    const running = m.tools.find((t) => t.result === undefined);
-    if (running) return `Running ${running.name.replace(/_/g, " ")}…`;
-    if (m.thinking) return "Thinking…";
-    return "Working…";
+// Shown only before any reasoning or tool call exists; after that the reasoning block and the
+// tool chips each report their own progress.
+function statusLabel(m: UiMessage): string | null {
+    return m.thinking || m.tools.length > 0 ? null : "Working…";
 }
 
 // Tokens the next request will carry: Ollama's own count from the last reply when known,
@@ -257,7 +256,14 @@ export function Chat({ engineUrl }: { engineUrl: string }) {
                     {messages.map((m) => (
                         <Bubble key={m.id} role={m.role}>
                             {m.role === "assistant" && m.thinking && (
-                                <Thinking text={m.thinking} live={!!m.pending && !m.text} />
+                                <Thinking
+                                    text={m.thinking}
+                                    live={
+                                        !!m.pending &&
+                                        !m.text &&
+                                        m.tools.every((t) => t.result !== undefined)
+                                    }
+                                />
                             )}
                             {m.tools.map((t) => (
                                 <ToolChip key={t.id} tool={t} />
@@ -271,7 +277,8 @@ export function Chat({ engineUrl }: { engineUrl: string }) {
                                     <Markdown text={m.text} />
                                 </div>
                             ) : (
-                                m.pending && (
+                                m.pending &&
+                                statusLabel(m) && (
                                     <p className="animate-pulse rounded-lg border bg-muted px-3 py-2 text-sm text-muted-foreground">
                                         {statusLabel(m)}
                                     </p>
