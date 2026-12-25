@@ -110,6 +110,14 @@ class ChampionshipDriver(_Row):
     driver_number: int
     points_start: float | None = None
     points_current: float | None = None
+    position_current: int | None = None
+
+
+class ChampionshipTeam(_Row):
+    team_name: str
+    points_start: float | None = None
+    points_current: float | None = None
+    position_current: int | None = None
 
 
 class Weather(_Row):

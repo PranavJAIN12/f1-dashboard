@@ -130,6 +130,13 @@ npm run build          # production build
 
 `next lint` was removed in Next.js 16, so `lint` runs ESLint directly. ESLint stays on 9.x because the `eslint-config-next` plugins do not yet support ESLint 10.
 
+#### Pages
+
+Overview, Races, Race results, Standings (championship tables and points progression), Compare
+(two-driver pace), Telemetry, Analytics (pace ranking, position changes, tyre strategy, degradation,
+sectors, pit stops), Chat and Guide are implemented. Live is intentionally not enabled (it needs a
+paid OpenF1 plan).
+
 #### Design system and app shell
 
 - **Theme tokens** live in `apps/web/app/globals.css` (`:root` for light, `.dark` for dark) and are exposed as Tailwind utilities in `apps/web/tailwind.config.js` (`bg-card`, `text-muted-foreground`, `border-border`, `bg-accent`, ...). Use these instead of raw palette colors.

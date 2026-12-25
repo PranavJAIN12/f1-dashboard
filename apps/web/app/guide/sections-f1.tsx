@@ -562,8 +562,11 @@ export function ChampionshipsSection() {
                 </p>
             </Callout>
             <P className="text-sm text-muted-foreground">
-                The dashboard does not currently show season-long driver or constructor standings.
-                For those, see the official{" "}
+                The{" "}
+                <Link href="/standings" className="font-medium underline">
+                    Standings
+                </Link>{" "}
+                page shows the season-long tables. For the official ones, see{" "}
                 <External href="https://www.formula1.com/en/results/2026/drivers">
                     Formula 1 standings
                 </External>

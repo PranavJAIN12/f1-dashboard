@@ -542,3 +542,70 @@ def weather(year, round_number, code="R"):
         "WindSpeed": w.wind_speed,
     } for w in sorted(fetch("weather", s.Weather, _ttl(session), session_key=session.session_key), key=lambda w: w.date)]
     return _race_ref(year, round_number, meeting, session), rows
+
+
+# ---- Championship standings ----
+def _completed_races(year):
+    """[(round, meeting, race session)] for finished, non-cancelled races, in calendar order."""
+    now = _now()
+    out = []
+    for i, (meeting, sessions) in enumerate(_weekends(year), start=1):
+        race_session = next((x for x in sessions if x.session_name == "Race" and not x.is_cancelled), None)
+        if race_session and now > race_session.date_end + LIVE_MARGIN:
+            out.append((i, meeting, race_session))
+    return out
+
+
+def _directory(completed, numbers):
+    """Driver info for each number, looking back through earlier races for drivers who have since left."""
+    found = {}
+    for _, _, session in reversed(completed):
+        missing = numbers - found.keys()
+        if not missing:
+            break
+        for number, driver in _drivers(session).items():
+            if number in missing:
+                found[number] = driver
+    return found
+
+
+def standings(year):
+    """Championship tables after the latest finished race (race and sprint points included)."""
+    completed = _completed_races(year)
+    if not completed:
+        raise not_found(f"No {year} race has finished yet, so there are no standings.")
+    round_number, meeting, session = completed[-1]
+    ttl, key = _ttl(session), session.session_key
+    rows = fetch("championship_drivers", s.ChampionshipDriver, ttl, session_key=key)
+    drivers = _directory(completed, {r.driver_number for r in rows})
+    teams = fetch("championship_teams", s.ChampionshipTeam, ttl, session_key=key)
+    team_colour = {d.team_name: d.team_colour for d in drivers.values() if d.team_name and d.team_colour}
+    return {
+        "year": year, "round": round_number, "event_name": meeting.meeting_name,
+        "drivers": sorted(({
+            "position": r.position_current, "abbreviation": _abbr(drivers, r.driver_number),
+            "full_name": drivers[r.driver_number].full_name if r.driver_number in drivers else None,
+            "team": drivers[r.driver_number].team_name if r.driver_number in drivers else None,
+            "team_colour": team_colour.get(drivers[r.driver_number].team_name) if r.driver_number in drivers else None,
+            "points": r.points_current or 0,
+        } for r in rows), key=lambda r: (r["position"] is None, r["position"] or 0)),
+        "constructors": sorted(({
+            "position": t.position_current, "team": t.team_name,
+            "team_colour": team_colour.get(t.team_name), "points": t.points_current or 0,
+        } for t in teams), key=lambda r: (r["position"] is None, r["position"] or 0)),
+    }
+
+
+def standings_progression(year):
+    """Driver points after each finished race, for the points-progression chart."""
+    completed = _completed_races(year)
+    if not completed:
+        raise not_found(f"No {year} race has finished yet, so there are no standings.")
+    all_rows = [(rn, m, fetch("championship_drivers", s.ChampionshipDriver, _ttl(sess), session_key=sess.session_key))
+                for rn, m, sess in completed]
+    names = _directory(completed, {r.driver_number for _, _, rows in all_rows for r in rows})
+    rounds = []
+    for round_number, meeting, rows in all_rows:
+        rounds.append({"round": round_number, "event_name": meeting.meeting_name,
+                       "points": {_abbr(names, r.driver_number): r.points_current or 0 for r in rows}})
+    return {"year": year, "rounds": rounds}

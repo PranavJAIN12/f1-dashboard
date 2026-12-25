@@ -6,7 +6,9 @@ import {
     Flag,
     GitCompareArrows,
     LayoutDashboard,
+    MessageSquare,
     Radio,
+    Trophy,
     Users,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -15,7 +17,7 @@ import { AnnotatedTrace, TRACE_NOTES } from "./diagrams";
 import { Cite, External, LAST_UPDATED, SourceList } from "./sources";
 import { BulletList, Callout, Figure, H3, Kbd, P, Section, Tag } from "./ui";
 
-type Status = "Available" | "Placeholder" | "Not enabled";
+type Status = "Available" | "Not enabled";
 
 const pages: {
     name: string;
@@ -54,7 +56,7 @@ const pages: {
         href: "/drivers",
         icon: Users,
         status: "Available",
-        text: "Choose a season and race to see the finishing order, points, starting grid and fastest lap. Not season standings.",
+        text: "Choose a season and race to see the finishing order, points, starting grid and fastest lap. See Standings for the championship.",
         use: "See how the drivers finished in a completed race.",
     },
     {
@@ -69,17 +71,33 @@ const pages: {
         name: "Compare",
         href: "/compare",
         icon: GitCompareArrows,
-        status: "Placeholder",
-        text: "Currently lists two API endpoints for driver comparison. There is no chart or form yet.",
-        use: "For a head-to-head today, use Telemetry with two drivers.",
+        status: "Available",
+        text: "Head-to-head pace for two drivers in one session: fastest, median and average clean lap, consistency, best sectors, speed trap and a lap-by-lap pace and race-gap chart.",
+        use: "Decide which of two drivers was quicker, and where.",
     },
     {
         name: "Analytics",
         href: "/analytics",
         icon: ChartColumn,
-        status: "Placeholder",
-        text: "Currently lists eight analytics API endpoints (pace, sector times, tyre strategy and more). No charts yet.",
-        use: "Developers can call the endpoints directly.",
+        status: "Available",
+        text: "Race pace ranking, lap-by-lap position changes, tyre strategy by stint, tyre degradation by compound, best sectors with an ideal lap, and pit stop times for one session.",
+        use: "Understand how a race or session was won, beyond the result.",
+    },
+    {
+        name: "Standings",
+        href: "/standings",
+        icon: Trophy,
+        status: "Available",
+        text: "Driver and constructor championship tables after the latest finished race, including sprint points, with a points progression chart for the top ten drivers.",
+        use: "See who leads the championship and how it developed.",
+    },
+    {
+        name: "Chat",
+        href: "/chat",
+        icon: MessageSquare,
+        status: "Available",
+        text: "An assistant that answers with live data from the same API and with excerpts from a built-in F1 knowledge base. It runs on a local Ollama model and keeps the conversation only while the page is open.",
+        use: "Ask a question in plain language.",
     },
     {
         name: "Live",
@@ -101,7 +119,6 @@ const pages: {
 
 const statusStyle: Record<Status, string> = {
     Available: "border-transparent bg-accent-soft text-accent-soft-foreground",
-    Placeholder: "border-border bg-muted text-muted-foreground",
     "Not enabled": "border-border-strong text-muted-foreground",
 };
 
@@ -521,12 +538,18 @@ export function DashboardSection() {
                     <strong>2023 onwards.</strong> Earlier seasons are not available.
                 </li>
                 <li>
-                    <strong>No season standings.</strong> There is no driver or constructor
-                    standings page. Points on the dashboard belong to one session.
+                    <strong>Standings are after the latest finished race.</strong> The Standings
+                    page does not show the table after an earlier round, only the progression chart.
+                    Points elsewhere on the dashboard belong to one session.
                 </li>
                 <li>
-                    <strong>Placeholders.</strong> Compare, Analytics and Live list API endpoints
-                    only; they do not draw charts.
+                    <strong>Live is not enabled.</strong> The Live page lists API endpoints only;
+                    live timing needs a paid OpenF1 plan.
+                </li>
+                <li>
+                    <strong>Degradation is an estimate.</strong> It is the slope of clean-lap time
+                    against tyre age in stints of six or more laps, with a fixed 0.03 s per lap fuel
+                    correction. Traffic, weather and track evolution add noise.
                 </li>
                 <li>
                     <strong>Telemetry is approximate.</strong> Distance along the lap is estimated
@@ -546,19 +569,13 @@ export function DashboardSection() {
             <Callout kind="confirm" title="To confirm with the project owner">
                 <ol className="list-decimal space-y-1.5 pl-5">
                     <li>
-                        The Overview page tags Telemetry as “API only”, but the Telemetry page is a
-                        working workspace. The tag looks out of date.
-                    </li>
-                    <li>
                         Which season the deployed site defaults to. The code default is 2026 (
                         <Kbd>DEFAULT_SEASON</Kbd>); Race results starts with the latest completed
                         race in the selected season.
                     </li>
                     <li>
-                        Whether season standings will be added, and whether Compare and Analytics
-                        will get a visual interface. Two analytics endpoints currently return other
-                        endpoints’ data: <Kbd>degradation</Kbd> returns the pace data and{" "}
-                        <Kbd>stints</Kbd> returns the tyre-strategy data.
+                        Whether the fixed fuel correction used for tyre degradation (0.03 s per lap)
+                        suits the cars and tyres of the selected season.
                     </li>
                     <li>
                         How OpenF1 reports the DRS channel for 2026 sessions, since 2026 cars have
