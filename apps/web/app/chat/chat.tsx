@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { BookOpen, Bot, ChevronDown, SendHorizontal, User, Wrench } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -46,6 +48,7 @@ export function Chat({ engineUrl }: { engineUrl: string }) {
     const [unavailable, setUnavailable] = useState<string | null>(null);
     const historyRef = useRef<ChatMessage[]>([]);
     const endRef = useRef<HTMLDivElement>(null);
+    const nextId = useRef(1);
 
     useEffect(() => {
         endRef.current?.scrollIntoView({ block: "end" });
@@ -54,6 +57,7 @@ export function Chat({ engineUrl }: { engineUrl: string }) {
     useEffect(() => {
         const controller = new AbortController();
         fetchChatStatus(engineUrl, controller.signal).then((result) => {
+            if (controller.signal.aborted) return;
             if (!result.ok) setUnavailable(result.message);
             else if (!result.status.model_available)
                 setUnavailable(`Model "${result.status.model}" is not pulled in Ollama yet.`);
@@ -68,10 +72,11 @@ export function Chat({ engineUrl }: { engineUrl: string }) {
         setBusy(true);
 
         historyRef.current = [...historyRef.current, { role: "user", content: value }];
-        const assistantId = historyRef.current.length;
+        const userId = nextId.current++;
+        const assistantId = nextId.current++;
         setMessages((prev) => [
             ...prev,
-            { id: prev.length, role: "user", text: value, tools: [] },
+            { id: userId, role: "user", text: value, tools: [] },
             { id: assistantId, role: "assistant", text: "", tools: [], pending: true },
         ]);
 
@@ -191,16 +196,22 @@ export function Chat({ engineUrl }: { engineUrl: string }) {
                                 <ToolChip key={t.id} tool={t} />
                             ))}
                             {(m.text || m.pending) && (
-                                <p
+                                <div
                                     className={cn(
-                                        "whitespace-pre-wrap rounded-lg border px-3 py-2 text-sm",
+                                        "rounded-lg border px-3 py-2 text-sm",
                                         m.role === "user"
-                                            ? "border-transparent bg-accent-soft text-accent-soft-foreground"
-                                            : "bg-muted text-foreground",
+                                            ? "whitespace-pre-wrap border-transparent bg-accent-soft text-accent-soft-foreground"
+                                            : "bg-muted text-foreground [&_a]:underline [&_ol]:list-decimal [&_ol]:pl-5 [&_p+p]:mt-2 [&_table]:my-2 [&_table]:text-xs [&_td]:border [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:px-2 [&_th]:py-1 [&_ul]:list-disc [&_ul]:pl-5",
                                     )}
                                 >
-                                    {m.text || (m.pending && "…")}
-                                </p>
+                                    {m.role === "user" || !m.text ? (
+                                        m.text || (m.pending && "…")
+                                    ) : (
+                                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                                            {m.text}
+                                        </ReactMarkdown>
+                                    )}
+                                </div>
                             )}
                             {m.sources && m.sources.length > 0 && <Sources sources={m.sources} />}
                             {m.error && (
