@@ -66,13 +66,13 @@ def test_chat_streams_sources_and_injects_context(monkeypatch):
 
     async def fake_stream(http, model, messages, tools):
         sent.append(messages)
-        yield {"message": {"content": "Seven."}, "done": True}
+        yield {"message": {"content": "The points system awards 25-18-15 to the top three."}, "done": True}
 
     monkeypatch.setattr(ollama, "stream_chat", fake_stream)
     res = TestClient(app).post("/api/v1/chat", json={"messages": [
         {"role": "user", "content": "What is the points system for a Grand Prix?"}]})
     blocks = [b.split("\n", 1) for b in res.text.strip().split("\n\n")]
-    assert blocks[0][0] == "event: sources"
-    sources = json.loads(blocks[0][1].removeprefix("data: "))["sources"]
+    assert blocks[-2][0] == "event: sources"
+    sources = json.loads(blocks[-2][1].removeprefix("data: "))["sources"]
     assert sources[0]["source"] == "regulations › Points system"
     assert any(m["role"] == "system" and "25-18-15" in m["content"] for m in sent[0])

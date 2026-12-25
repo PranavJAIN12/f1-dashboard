@@ -51,7 +51,10 @@ Besides live data from the MCP tools, the assistant retrieves general F1 knowled
 tyres, strategy, glossary, dashboard info) from the Markdown files in `services/data-engine/knowledge/`
 (one chunk per `# Heading`; add or edit files there and restart). Retrieval uses Ollama embeddings and
 falls back to keyword search if the embedding model is not pulled. Used excerpts are streamed as a
-`sources` event and shown as citations in the chat UI.
+`sources` event (only excerpts the answer actually uses) and shown as citations in the chat UI.
+The chat UI keeps the conversation in memory only (a reload starts fresh), shows a context-window gauge
+from Ollama's token counts, and asks `POST /api/v1/chat/suggestions` for follow-up questions. Identical
+tool calls are cached for 10 minutes.
 
 The FastAPI app also serves a chat endpoint that runs a local Ollama model with the MCP tools and
 streams everything as server-sent events.

@@ -16,8 +16,10 @@ MCP server and streams everything as it happens. Event types (`event:` name, JSO
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import time
 from datetime import date
 from typing import Any, AsyncIterator, Literal
 
@@ -33,6 +35,11 @@ log = logging.getLogger("apex.chat")
 router = APIRouter()
 
 MAX_TOOL_ROUNDS = 8
+
+# Historical race data does not change, so identical tool calls within a few minutes reuse the result.
+TOOL_CACHE_TTL = 600.0
+_tool_cache: dict[tuple[str, str], tuple[float, str]] = {}
+_warmed: set[str] = set()
 
 SYSTEM_PROMPT = """You are the APEX Formula 1 analyst. Today is {today}.
 Answer using the tools provided; they return real OpenF1 data for completed sessions from 2023 onwards.
@@ -95,15 +102,16 @@ async def run_chat(request: ChatRequest) -> AsyncIterator[dict[str, Any]]:
     if chunks:
         context = "\n\n".join(f"[{c.source}]\n{c.text}" for c in chunks)
         convo.append({"role": "system", "content": RAG_PROMPT.format(context=context)})
-        yield "sources", {"sources": [{"source": c.source, "score": c.score} for c in chunks]}
 
     convo += [m.model_dump() for m in request.messages]
 
+    used_tools = False
     async with Client(mcp) as tool_client, ollama.new_client() as http:
         tools = ollama_tools((await tool_client.list_tools()).tools)
 
         for round_number in range(1, MAX_TOOL_ROUNDS + 1):
             content, thinking, calls = "", "", []
+            usage = {"prompt_tokens": 0, "completion_tokens": 0}
             try:
                 async for chunk in ollama.stream_chat(http, model, convo, tools):
                     msg = chunk.get("message") or {}
@@ -114,13 +122,19 @@ async def run_chat(request: ChatRequest) -> AsyncIterator[dict[str, Any]]:
                         content += msg["content"]
                         yield "token", {"content": msg["content"]}
                     calls += msg.get("tool_calls") or []
+                    if chunk.get("done"):
+                        usage = {"prompt_tokens": chunk.get("prompt_eval_count") or 0,
+                                 "completion_tokens": chunk.get("eval_count") or 0}
             except ollama.OllamaError as e:
                 # Handled here: raised inside the MCP client context it would surface as an ExceptionGroup.
                 yield "error", {"message": str(e)}
                 return
 
             if not calls:
-                yield "done", {"model": model, "rounds": round_number}
+                cited = rag.cited_sources(chunks, content, used_tools=used_tools)
+                if cited:
+                    yield "sources", {"sources": [{"source": c.source, "score": c.score} for c in cited]}
+                yield "done", {"model": model, "rounds": round_number, "usage": usage}
                 return
 
             assistant: dict[str, Any] = {"role": "assistant", "content": content, "tool_calls": calls}
@@ -133,11 +147,19 @@ async def run_chat(request: ChatRequest) -> AsyncIterator[dict[str, Any]]:
                 name, arguments = fn.get("name", ""), fn.get("arguments") or {}
                 call_id = call.get("id") or f"call_{round_number}_{index}"
                 yield "tool_call", {"id": call_id, "name": name, "arguments": arguments}
-                try:
-                    result = await tool_client.call_tool(name, arguments)
-                    text, is_error = result_text(result), bool(result.is_error)
-                except Exception as e:  # unknown tool, bad arguments from the model, etc.
-                    text, is_error = f"Tool call failed: {e}", True
+                used_tools = True
+                cache_key = (name, json.dumps(arguments, sort_keys=True, default=str))
+                cached = _tool_cache.get(cache_key)
+                if cached and time.monotonic() - cached[0] < TOOL_CACHE_TTL:
+                    text, is_error = cached[1], False
+                else:
+                    try:
+                        result = await tool_client.call_tool(name, arguments)
+                        text, is_error = result_text(result), bool(result.is_error)
+                    except Exception as e:  # unknown tool, bad arguments from the model, etc.
+                        text, is_error = f"Tool call failed: {e}", True
+                    if not is_error:
+                        _tool_cache[cache_key] = (time.monotonic(), text)
                 yield "tool_result", {"id": call_id, "name": name, "is_error": is_error, "content": text}
                 convo.append({"role": "tool", "tool_name": name, "content": text})
 
@@ -161,6 +183,23 @@ async def chat(body: ChatRequest):
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
+class SuggestRequest(BaseModel):
+    messages: list[ChatMessage] = Field(min_length=1, max_length=100)
+
+
+@router.post("/chat/suggestions", tags=["Chat"], summary="Suggest follow-up questions for a conversation")
+async def chat_suggestions(body: SuggestRequest):
+    transcript = "\n".join(f"{m.role}: {m.content[:1500]}" for m in body.messages[-4:])
+    data = await ollama.complete_json(
+        ollama.OLLAMA_MODEL,
+        "Here is the end of a conversation with a Formula 1 assistant:\n" + transcript +
+        '\n\nSuggest 3 short follow-up questions the user could ask next (max 10 words each). '
+        'Reply as JSON: {"suggestions": ["...", "...", "..."]}')
+    items = data.get("suggestions") if isinstance(data, dict) else None
+    clean = [str(q).strip() for q in items if str(q).strip()][:3] if isinstance(items, list) else []
+    return {"suggestions": clean}
+
+
 @router.get("/chat/status", tags=["Chat"], summary="Check Ollama connectivity and the configured model")
 async def chat_status():
     async with ollama.new_client() as http:
@@ -169,6 +208,9 @@ async def chat_status():
         except ollama.OllamaError as e:
             raise HTTPException(503, {"code": "ollama_unavailable", "message": str(e)})
     configured = ollama.OLLAMA_MODEL
+    if configured not in _warmed:
+        _warmed.add(configured)
+        asyncio.create_task(ollama.warm(configured))
     available = configured in models or f"{configured}:latest" in models
     return {"ollama_url": ollama.OLLAMA_BASE_URL, "model": configured, "model_available": available,
             "models": models, "num_ctx": ollama.OLLAMA_NUM_CTX}

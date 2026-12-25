@@ -152,3 +152,17 @@ async def retrieve(query: str, *, top_k: int = 4) -> list[RagChunk]:
         return [RagChunk(idx.chunks[i].text, idx.chunks[i].source, round(float(sims[i]), 3))
                 for i in order if sims[i] >= cutoff]
     return _keyword_search(idx, query, top_k)
+
+
+def cited_sources(chunks: list[RagChunk], answer: str, *, used_tools: bool) -> list[RagChunk]:
+    """Chunks the answer actually draws on: their heading words appear in it.
+
+    When live-data tools were called the answer comes from them, so a chunk must also be a strong match.
+    """
+    words = set(tokenize(answer))
+    cited = []
+    for chunk in chunks:
+        heading = tokenize(chunk.source.split("›")[-1])
+        if heading and words.issuperset(heading) and (not used_tools or chunk.score >= 0.6):
+            cited.append(chunk)
+    return cited
