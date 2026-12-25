@@ -30,6 +30,7 @@ log = logging.getLogger("apex.rag")
 KNOWLEDGE_DIR = Path(os.getenv("RAG_KNOWLEDGE_DIR", Path(__file__).resolve().parent.parent / "knowledge"))
 EMBED_MODEL = os.getenv("RAG_EMBED_MODEL", "nomic-embed-text")
 MIN_SIMILARITY = float(os.getenv("RAG_MIN_SIMILARITY", "0.5"))
+RELATIVE_MARGIN = 0.04
 RETRY_SECONDS = float(os.getenv("RAG_RETRY_SECONDS", "60"))
 
 STOPWORDS = frozenset(
@@ -146,6 +147,8 @@ async def retrieve(query: str, *, top_k: int = 4) -> list[RagChunk]:
             return _keyword_search(idx, query, top_k)
         sims = idx.vectors @ q
         order = np.argsort(-sims)[:top_k]
+        # Keep only chunks close to the best match so loosely related excerpts are not cited.
+        cutoff = max(MIN_SIMILARITY, float(sims[order[0]]) - RELATIVE_MARGIN)
         return [RagChunk(idx.chunks[i].text, idx.chunks[i].source, round(float(sims[i]), 3))
-                for i in order if sims[i] >= MIN_SIMILARITY]
+                for i in order if sims[i] >= cutoff]
     return _keyword_search(idx, query, top_k)
