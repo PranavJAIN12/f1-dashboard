@@ -55,3 +55,26 @@ async def stream_chat(client: httpx.AsyncClient, model: str, messages: list[dict
                 yield chunk
     except httpx.ConnectError as e:
         raise OllamaError(f"Ollama is not reachable at {OLLAMA_BASE_URL}. Start it with `ollama serve`.") from e
+
+
+async def warm(model: str) -> None:
+    """Load the model into memory so the first real question does not wait for it."""
+    try:
+        async with new_client() as client:
+            await client.post("/api/generate", json={"model": model, "keep_alive": "30m"}, timeout=120)
+    except httpx.HTTPError:
+        pass
+
+
+async def complete_json(model: str, prompt: str, *, max_tokens: int = 200) -> dict[str, Any]:
+    """One short, non-streamed completion that is expected to be a JSON object ({} on any failure)."""
+    payload = {"model": model, "messages": [{"role": "user", "content": prompt}], "stream": False,
+               "format": "json", "think": "low",
+               "options": {"num_ctx": min(OLLAMA_NUM_CTX, 8192), "num_predict": max_tokens}}
+    try:
+        async with new_client() as client:
+            res = await client.post("/api/chat", json=payload, timeout=60)
+            res.raise_for_status()
+            return json.loads(res.json().get("message", {}).get("content") or "{}")
+    except (httpx.HTTPError, ValueError):
+        return {}

@@ -8,6 +8,8 @@ import {
     raceDetailResponseSchema,
     racesResponseSchema,
     resultsResponseSchema,
+    standingsProgressionSchema,
+    standingsResponseSchema,
     telemetryResponseSchema,
     weatherResponseSchema,
     type SessionCode,
@@ -183,6 +185,14 @@ async function get<S extends z.ZodType>(
 
 export const getRaces = (year: number) =>
     get(`/races?year=${year}`, racesResponseSchema, { revalidate: REVALIDATE.calendar });
+
+export const getStandings = (year: number) =>
+    get(`/standings/${year}`, standingsResponseSchema, { revalidate: REVALIDATE.recentSession });
+
+export const getStandingsProgression = (year: number) =>
+    get(`/standings/${year}/progression`, standingsProgressionSchema, {
+        revalidate: REVALIDATE.recentSession,
+    });
 
 export const getRaceDetail = (year: number, round: number) =>
     get(`/races/${year}/${round}`, raceDetailResponseSchema, { revalidate: REVALIDATE.calendar });

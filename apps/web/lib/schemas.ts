@@ -189,3 +189,48 @@ export const errorBodySchema = z.object({
         z.string(),
     ]),
 });
+
+// OpenF1 sends team colours as bare RRGGBB; a malformed one falls back to null.
+const bareHexColour = z
+    .string()
+    .regex(/^[0-9a-fA-F]{6}$/)
+    .transform((v) => `#${v}`)
+    .nullable()
+    .catch(null);
+
+export const standingsResponseSchema = z.object({
+    year: z.number().int(),
+    round: z.number().int(),
+    event_name: z.string(),
+    drivers: z.array(
+        z.object({
+            position: z.number().int().nullable(),
+            abbreviation: z.string(),
+            full_name: z.string().nullable(),
+            team: z.string().nullable(),
+            team_colour: bareHexColour,
+            points: z.number(),
+        }),
+    ),
+    constructors: z.array(
+        z.object({
+            position: z.number().int().nullable(),
+            team: z.string(),
+            team_colour: bareHexColour,
+            points: z.number(),
+        }),
+    ),
+});
+export type Standings = z.infer<typeof standingsResponseSchema>;
+
+export const standingsProgressionSchema = z.object({
+    year: z.number().int(),
+    rounds: z.array(
+        z.object({
+            round: z.number().int(),
+            event_name: z.string(),
+            points: z.record(z.string(), z.number()),
+        }),
+    ),
+});
+export type StandingsProgression = z.infer<typeof standingsProgressionSchema>;

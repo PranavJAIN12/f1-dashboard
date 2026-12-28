@@ -6,7 +6,7 @@ from app.contracts import (
     DriversResponse, LapsResponse, PitStopsResponse, RaceDetailResponse, RacesResponse, ResultsResponse,
     SessionCode, TelemetryCompareResponse, TelemetryResponse, TrackResponse, WeatherResponse,
 )
-from app.openf1_service import FIRST_SEASON, race, results, laps, pit_stops as extract_pit_stops, telemetry, weather as weather_data, schedule
+from app.openf1_service import FIRST_SEASON, standings as championship, standings_progression, race, results, laps, pit_stops as extract_pit_stops, telemetry, weather as weather_data, schedule
 from collections import defaultdict
 from statistics import mean
 
@@ -144,6 +144,14 @@ def pace_data(year, rnd):
                 "average_lap_seconds": mean(v), "median_lap_seconds": sorted(v)[len(v)//2]}
             for d, v in g.items()}
 
+@router.get("/standings/{year}", tags=["Races"], summary="Championship standings after the latest finished race")
+def standings_table(year: Year):
+    return safe(lambda: championship(year))
+
+@router.get("/standings/{year}/progression", tags=["Races"], summary="Driver points after each finished race")
+def standings_history(year: Year):
+    return safe(lambda: standings_progression(year))
+
 @router.get("/analytics/pace", tags=["Analytics"], summary="Analyse race pace")
 def pace(year: int = 2024, round_number: int = Query(8, alias="round")):
     return safe(lambda: {"metrics": pace_data(year, round_number)})
@@ -178,13 +186,54 @@ def tyre_strategy(year: int = 2024, round_number: int = Query(8, alias="round"))
         if r["driver"] and r["compound"]: g[r["driver"]].append(r["compound"])
     return {"strategy": {d: list(dict.fromkeys(v)) for d, v in g.items()}}
 
+def _stint_laps(year, round_number):
+    """Laps per (driver, stint), in lap order."""
+    out = defaultdict(list)
+    for r in sorted(laps(year, round_number)[1], key=lambda r: r["lap_number"]):
+        if r["driver"] and r["stint"] is not None:
+            out[(r["driver"], r["stint"])].append(r)
+    return out
+
 @router.get("/analytics/stints", tags=["Analytics"], summary="Analyse tyre stints")
 def stints(year: int = 2024, round_number: int = Query(8, alias="round")):
-    return tyre_strategy(year, round_number)
+    def work():
+        out = defaultdict(list)
+        for (driver, stint), rows in _stint_laps(year, round_number).items():
+            out[driver].append({"stint": stint, "compound": rows[0]["compound"],
+                                "start_lap": rows[0]["lap_number"], "end_lap": rows[-1]["lap_number"],
+                                "laps": len(rows)})
+        return {"stints": dict(out)}
+    return safe(work)
+
+FUEL_CORRECTION = 0.03  # seconds gained per lap as fuel burns off
+MIN_STINT_LAPS = 6
+
+def _slope(points):
+    n = len(points)
+    mx, my = sum(x for x, _ in points) / n, sum(y for _, y in points) / n
+    den = sum((x - mx) ** 2 for x, _ in points)
+    return None if den == 0 else sum((x - mx) * (y - my) for x, y in points) / den
 
 @router.get("/analytics/degradation", tags=["Analytics"], summary="Estimate tyre degradation")
 def degradation(year: int = 2024, round_number: int = Query(8, alias="round")):
-    return pace(year, round_number)
+    """Seconds lost per lap of tyre age for each long stint (fuel corrected); positive means the tyre is fading."""
+    def work():
+        stint_laps = _stint_laps(year, round_number)
+        fastest = {}
+        for (driver, _), rows in stint_laps.items():
+            times = [r["lap_time_seconds"] for r in rows if r["lap_time_seconds"]]
+            if times: fastest[driver] = min(fastest.get(driver, min(times)), min(times))
+        out = []
+        for (driver, stint), rows in stint_laps.items():
+            clean = [r for r in rows if r["lap_time_seconds"] and r["tyre_life"] is not None
+                     and not r["is_pit_out_lap"] and r["lap_time_seconds"] <= fastest[driver] * 1.07]
+            if len(clean) < MIN_STINT_LAPS: continue
+            slope = _slope([(r["tyre_life"], r["lap_time_seconds"]) for r in clean])
+            if slope is not None:
+                out.append({"driver": driver, "stint": stint, "compound": rows[0]["compound"],
+                            "laps": len(clean), "seconds_per_lap": round(slope + FUEL_CORRECTION, 4)})
+        return {"degradation": out}
+    return safe(work)
 
 @router.get("/analytics/position-changes", tags=["Analytics"], summary="Calculate position changes")
 def position_changes(year: int = 2024, round_number: int = Query(8, alias="round")):

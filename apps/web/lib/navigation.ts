@@ -7,6 +7,7 @@ import {
     GitCompareArrows,
     LayoutDashboard,
     Radio,
+    Trophy,
     Users,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -17,6 +18,7 @@ export const primaryNav: NavItem[] = [
     { label: "Overview", href: "/", icon: LayoutDashboard },
     { label: "Races", href: "/races", icon: Flag },
     { label: "Race results", href: "/drivers", icon: Users },
+    { label: "Standings", href: "/standings", icon: Trophy },
     { label: "Compare", href: "/compare", icon: GitCompareArrows },
     { label: "Telemetry", href: "/telemetry", icon: Activity },
     { label: "Analytics", href: "/analytics", icon: ChartColumn },

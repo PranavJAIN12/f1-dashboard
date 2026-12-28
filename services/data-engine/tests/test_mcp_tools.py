@@ -5,6 +5,7 @@ These assert that tools call the right OpenF1 service functions with the right a
 API calls surface as mcp.server.mcpserver.exceptions.ToolError rather than raw exceptions.
 Service-layer functions are monkeypatched so no real OpenF1 network calls are made.
 """
+import json
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
@@ -43,7 +44,7 @@ async def test_list_races_calls_schedule_with_year(monkeypatch):
         "date": "2024-03-02T17:00:00+00:00",
     }])
     text = await _ok_text(await mcp.call_tool("list_races", {"year": 2024}))
-    assert '"event_name": "Bahrain Grand Prix"' in text
+    assert json.loads(text)["races"][0]["event_name"] == "Bahrain Grand Prix"
 
 
 async def test_get_session_results_forwards_session_query_param(monkeypatch):
@@ -58,7 +59,7 @@ async def test_get_session_results_forwards_session_query_param(monkeypatch):
         "get_session_results", {"year": 2024, "round_number": 1, "session": "Q"},
     ))
     assert captured == {"year": 2024, "round_number": 1, "code": "Q"}
-    assert '"driver_id": "VER"' in text
+    assert json.loads(text)["results"][0]["driver_id"] == "VER"
 
 
 async def test_compare_drivers_builds_json_body_with_round_alias(monkeypatch):
