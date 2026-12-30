@@ -109,7 +109,7 @@ Workflows:
 - `.github/workflows/data-engine.yml` — `pip install`, `python -m compileall -q app`, `python -m pytest -q`
 - `.github/workflows/deploy-cloudflare.yml` — Runs full verification before deploying `apps/web` to Cloudflare Workers. If secrets are not set, the deploy step is cleanly skipped with a notice instead of breaking CI.
 
-To enable automatic deployment on push to `main`:
+To enable automatic deployment on push to `prod` (promote from `main` via PR):
 
 1. Create a **least-privilege Cloudflare API token** (Cloudflare Dashboard → My Profile → API Tokens → Custom Token with **Account → Workers Scripts → Edit** and **Account → Account Settings → Read**).
 2. Add GitHub **Repository Secrets** (`Settings → Secrets and variables → Actions`):
