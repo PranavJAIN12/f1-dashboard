@@ -8,7 +8,7 @@ This guide covers free-tier hosting, Docker local production, CI/CD, observabili
 
 ```mermaid
 flowchart LR
-    U["Browser (HTTPS)"] --> CF["Cloudflare Workers Free<br/>app (*.workers.dev)<br/>Next.js 16 via @opennextjs/cloudflare"]
+    U["Browser (HTTPS)"] --> CF["Cloudflare Workers Free<br/>apexf1 (*.workers.dev)<br/>Next.js 16 via @opennextjs/cloudflare"]
     CF -->|DATA_ENGINE_URL<br/>server-only fetch| API["FastAPI Data Engine<br/>services/data-engine (Docker)"]
     API -->|Throttled + Cached<br/>28 req/min| OF1["OpenF1 API<br/>(2023+ historical)"]
     API -.->|Optional future schema| DB[("PostgreSQL / Supabase<br/>database/migrations/001_initial.sql")]
@@ -137,8 +137,8 @@ To enable automatic deployment on push to `main`:
 ## Observability & Troubleshooting
 
 - **Frontend (Cloudflare Workers):**
-  - Stream live logs: `npx wrangler tail app --format json`
-  - Inspect invocations, error rate, and CPU time in **Cloudflare Dashboard → Workers & Pages → app → Observability**.
+  - Stream live logs: `npx wrangler tail apexf1 --format json`
+  - Inspect invocations, error rate, and CPU time in **Cloudflare Dashboard → Workers & Pages → apexf1 → Observability**.
 - **Backend (FastAPI):**
   - Emits one JSON log line per request (`event`, `request_id`, `method`, `path`, `status`, `duration_ms`).
   - Every response includes `X-Request-ID` for correlating frontend errors with backend logs.
