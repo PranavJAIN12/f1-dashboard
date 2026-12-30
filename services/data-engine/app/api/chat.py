@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import time
 from datetime import date
 from typing import Any, AsyncIterator, Literal
@@ -38,8 +39,30 @@ MAX_TOOL_ROUNDS = 8
 
 # Historical race data does not change, so identical tool calls within a few minutes reuse the result.
 TOOL_CACHE_TTL = 600.0
+TOOL_CACHE_MAX = 128
 _tool_cache: dict[tuple[str, str], tuple[float, str]] = {}
 _warmed: set[str] = set()
+
+
+def ai_chat_enabled() -> bool:
+    return os.getenv("ENABLE_AI_CHAT", "true").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _require_chat_enabled() -> None:
+    if not ai_chat_enabled():
+        raise HTTPException(
+            503,
+            {"code": "ai_chat_disabled", "message": "AI chat is disabled in this deployment."},
+        )
+
+
+def _prune_tool_cache(now: float) -> None:
+    expired = [k for k, (ts, _) in _tool_cache.items() if now - ts >= TOOL_CACHE_TTL]
+    for k in expired:
+        _tool_cache.pop(k, None)
+    while len(_tool_cache) >= TOOL_CACHE_MAX:
+        oldest = min(_tool_cache, key=lambda k: _tool_cache[k][0])
+        _tool_cache.pop(oldest, None)
 
 SYSTEM_PROMPT = """You are the APEX Formula 1 analyst. Today is {today}.
 Answer using the tools provided; they return real OpenF1 data for completed sessions from 2023 onwards.
@@ -159,7 +182,9 @@ async def run_chat(request: ChatRequest) -> AsyncIterator[dict[str, Any]]:
                     except Exception as e:  # unknown tool, bad arguments from the model, etc.
                         text, is_error = f"Tool call failed: {e}", True
                     if not is_error:
-                        _tool_cache[cache_key] = (time.monotonic(), text)
+                        now = time.monotonic()
+                        _prune_tool_cache(now)
+                        _tool_cache[cache_key] = (now, text)
                 yield "tool_result", {"id": call_id, "name": name, "is_error": is_error, "content": text}
                 convo.append({"role": "tool", "tool_name": name, "content": text})
 
@@ -179,6 +204,7 @@ async def event_stream(request: ChatRequest) -> AsyncIterator[str]:
 
 @router.post("/chat", tags=["Chat"], summary="Chat with the F1 analyst (server-sent events stream)")
 async def chat(body: ChatRequest):
+    _require_chat_enabled()
     return StreamingResponse(event_stream(body), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
@@ -189,6 +215,7 @@ class SuggestRequest(BaseModel):
 
 @router.post("/chat/suggestions", tags=["Chat"], summary="Suggest follow-up questions for a conversation")
 async def chat_suggestions(body: SuggestRequest):
+    _require_chat_enabled()
     transcript = "\n".join(f"{m.role}: {m.content[:1500]}" for m in body.messages[-4:])
     data = await ollama.complete_json(
         ollama.OLLAMA_MODEL,
@@ -202,6 +229,7 @@ async def chat_suggestions(body: SuggestRequest):
 
 @router.get("/chat/status", tags=["Chat"], summary="Check Ollama connectivity and the configured model")
 async def chat_status():
+    _require_chat_enabled()
     async with ollama.new_client() as http:
         try:
             models = await ollama.list_models(http)

@@ -5,12 +5,14 @@ Live access requires a paid OpenF1 token and is deliberately not implemented.
 """
 import hashlib
 import json
+import logging
 import os
 import ssl
+import tempfile
 import threading
 import time
 from bisect import bisect_right
-from collections import defaultdict, deque
+from collections import OrderedDict, defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -24,10 +26,24 @@ from pydantic import BaseModel, ValidationError
 
 from app import openf1_schemas as s
 
-BASE_URL = os.getenv("OPENF1_BASE_URL", "https://api.openf1.org/v1")
+log = logging.getLogger("apex.openf1")
+
+BASE_URL = os.getenv("OPENF1_BASE_URL", "https://api.openf1.org/v1").rstrip("/")
 CACHE = Path(os.getenv("OPENF1_CACHE_DIR", ".openf1-cache"))
-CACHE.mkdir(parents=True, exist_ok=True)
+MEM_CACHE_MAX = 128
+_mem_cache: OrderedDict[str, tuple[float, list]] = OrderedDict()
+_mem_lock = threading.Lock()
+try:
+    CACHE.mkdir(parents=True, exist_ok=True)
+    _disk_cache_enabled = os.access(CACHE, os.W_OK)
+except OSError:
+    _disk_cache_enabled = False
+    log.warning(json.dumps({"event": "cache_fallback", "mode": "memory", "reason": "disk_unavailable"}))
 FIRST_SEASON = 2023
+
+
+def cache_status() -> str:
+    return "disk" if _disk_cache_enabled else "memory"
 
 # Documented free tier: 3 requests/s and 30 requests/min. Stay just under both.
 MAX_PER_SECOND_GAP = 0.4
@@ -118,18 +134,58 @@ def _retry_after(res):
             return None
 
 
-def _read_cache(path, ttl):
+def _read_cache(key, path, ttl):
+    now = time.time()
+    with _mem_lock:
+        entry = _mem_cache.get(key)
+        if entry and now - entry[0] < ttl:
+            _mem_cache.move_to_end(key)
+            return entry[1]
+        if entry:
+            _mem_cache.pop(key, None)
+    if not _disk_cache_enabled:
+        return None
     try:
-        cached = json.loads(path.read_text())
-        if time.time() - cached["t"] < ttl:
+        cached = json.loads(path.read_text(encoding="utf-8"))
+        if now - cached["t"] < ttl:
+            with _mem_lock:
+                _mem_cache[key] = (cached["t"], cached["data"])
+                _mem_cache.move_to_end(key)
+                while len(_mem_cache) > MEM_CACHE_MAX:
+                    _mem_cache.popitem(last=False)
             return cached["data"]
     except (OSError, ValueError, KeyError):
         pass
     return None
 
 
+def _write_cache(key, path, raw):
+    now = time.time()
+    with _mem_lock:
+        _mem_cache[key] = (now, raw)
+        _mem_cache.move_to_end(key)
+        while len(_mem_cache) > MEM_CACHE_MAX:
+            _mem_cache.popitem(last=False)
+    if not _disk_cache_enabled:
+        return
+    tmp_path = None
+    try:
+        payload = json.dumps({"t": now, "data": raw})
+        fd, tmp_name = tempfile.mkstemp(dir=str(CACHE), prefix=".tmp-", suffix=".json")
+        tmp_path = Path(tmp_name)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+        os.replace(tmp_path, path)
+    except OSError:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
 def _get_json(url):
-    """GET with bounded retries for transient failures only. Returns [] for OpenF1's "No results"."""
+    """GET with bounded exponential backoff retries for transient failures only."""
     last = "no response"
     last_header = None
     for attempt in range(1, MAX_ATTEMPTS + 1):
@@ -138,9 +194,9 @@ def _get_json(url):
         try:
             res = _client.get(url)
         except httpx.TimeoutException:
-            last, wait = "request timed out", 1.0 * attempt
+            last, wait = "request timed out", float(2 ** (attempt - 1))
         except httpx.HTTPError as exc:
-            last, wait = f"network error ({type(exc).__name__})", 1.0 * attempt
+            last, wait = f"network error ({type(exc).__name__})", float(2 ** (attempt - 1))
         else:
             if res.status_code == 200:
                 try:
@@ -157,10 +213,23 @@ def _get_json(url):
             if res.status_code == 429 and header is not None and header > MAX_RETRY_WAIT:
                 raise ProviderError("upstream_rate_limited", "OpenF1 is rate limiting requests.",
                                     status=503, retry_after=header)
-            wait = header if header is not None else 2.0 * attempt
+            wait = header if header is not None else float(2 ** attempt)
+        log.warning(json.dumps({
+            "event": "upstream_retry",
+            "provider": "openf1",
+            "attempt": attempt,
+            "reason": last,
+            "wait_seconds": round(min(wait, MAX_RETRY_WAIT), 2),
+        }))
         if attempt < MAX_ATTEMPTS:
             time.sleep(min(wait, MAX_RETRY_WAIT))
     code = "upstream_rate_limited" if last == "HTTP 429" else "upstream_unavailable"
+    log.error(json.dumps({
+        "event": "upstream_failed",
+        "provider": "openf1",
+        "code": code,
+        "reason": last,
+    }))
     raise ProviderError(code, f"OpenF1 request failed after {MAX_ATTEMPTS} attempts ({last}).",
                         status=503 if code == "upstream_rate_limited" else 502,
                         retry_after=last_header or (30 if code == "upstream_rate_limited" else None))
@@ -188,10 +257,11 @@ def fetch(endpoint, model: type[BaseModel], ttl=HISTORICAL_TTL, **params):
     because the free tier allows only 30 requests per minute.
     """
     url = f"{BASE_URL}/{endpoint}?{_query(params)}"
-    path = CACHE / (hashlib.sha1(url.encode()).hexdigest() + ".json")
+    cache_key = hashlib.sha1(url.encode()).hexdigest()
+    path = CACHE / (cache_key + ".json")
 
     def cached():
-        raw = _read_cache(path, ttl)
+        raw = _read_cache(cache_key, path, ttl)
         if raw is None:
             return None
         try:
@@ -211,10 +281,7 @@ def fetch(endpoint, model: type[BaseModel], ttl=HISTORICAL_TTL, **params):
                 return rows
             raw = _get_json(url)
             rows = _validate(endpoint, model, raw)  # Only validated payloads are cached.
-            try:
-                path.write_text(json.dumps({"t": time.time(), "data": raw}))
-            except OSError:
-                pass
+            _write_cache(cache_key, path, raw)
             return rows
     finally:
         with _flight_guard:

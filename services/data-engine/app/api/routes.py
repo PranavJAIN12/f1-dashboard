@@ -1,3 +1,4 @@
+import logging
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Query
@@ -10,28 +11,35 @@ from app.openf1_service import FIRST_SEASON, standings as championship, standing
 from collections import defaultdict
 from statistics import mean
 
+log = logging.getLogger("apex.api")
 router = APIRouter()
 
 Year = Annotated[int, Path(ge=FIRST_SEASON, le=2100, description="Season year. OpenF1 has data from 2023.")]
+YearQuery = Annotated[int, Query(ge=FIRST_SEASON, le=2100, description="Season year. OpenF1 has data from 2023.")]
 Round = Annotated[int, Path(ge=1, le=40, description="1-based race weekend within the season, excluding testing.")]
+RoundQuery = Annotated[int, Query(alias="round", ge=1, le=40, description="1-based race weekend within the season.")]
 Session = Annotated[SessionCode, Query(description="R race, Q qualifying, S sprint, SQ sprint qualifying, FP1-FP3 practice.")]
 DriverCode = Annotated[str, Path(min_length=2, max_length=3, description="Three-letter driver acronym, e.g. VER.")]
 
 def safe(fn):
-    try: return fn()
-    except HTTPException: raise
-    except Exception as e: raise HTTPException(500, {"code": "internal_error", "message": f"Unexpected error: {e}"})
+    try:
+        return fn()
+    except HTTPException:
+        raise
+    except Exception:
+        log.exception("Unhandled error in API route")
+        raise HTTPException(500, {"code": "internal_error", "message": "Internal server error."})
 
 class DriverComparison(BaseModel):
-    year: int
-    round: int
-    driver_a: str
-    driver_b: str
+    year: int = Field(ge=FIRST_SEASON, le=2100)
+    round: int = Field(ge=1, le=40)
+    driver_a: str = Field(min_length=2, max_length=3)
+    driver_b: str = Field(min_length=2, max_length=3)
 
 class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
-    year: int | None = None
-    round: int | None = None
+    year: int | None = Field(default=None, ge=FIRST_SEASON, le=2100)
+    round: int | None = Field(default=None, ge=1, le=40)
 
 # RACES
 @router.get("/races", tags=["Races"], summary="List races for a season", response_model=RacesResponse)
@@ -89,33 +97,33 @@ def drivers(year: int = Query(2024, ge=FIRST_SEASON, le=2100), round_number: int
     return safe(lambda: {"drivers": results(year, round_number)[1]})
 
 @router.get("/drivers/{driver_id}", tags=["Drivers"], summary="Get driver profile")
-def driver(driver_id: str, year: int = 2024, round_number: int = Query(8, alias="round")):
+def driver(driver_id: DriverCode, year: YearQuery = 2024, round_number: RoundQuery = 8):
     def work():
         rows = results(year, round_number)[1]
         x = next((r for r in rows if r["driver_id"] == driver_id.upper()), None)
-        if not x: raise HTTPException(404, "Driver not found")
+        if not x: raise HTTPException(404, {"code": "not_found", "message": "Driver not found"})
         return x
     return safe(work)
 
 @router.get("/drivers/{driver_id}/results", tags=["Drivers"], summary="Get driver results")
-def driver_results(driver_id: str, year: int = 2024, round_number: int = Query(8, alias="round")):
+def driver_results(driver_id: DriverCode, year: YearQuery = 2024, round_number: RoundQuery = 8):
     return safe(lambda: {"driver": driver_id.upper(),
         "results": [r for r in results(year, round_number)[1] if r["driver_id"] == driver_id.upper()]})
 
 @router.get("/drivers/{driver_id}/laps", tags=["Drivers"], summary="Get driver laps")
-def driver_laps(driver_id: str, year: int = 2024, round_number: int = Query(8, alias="round")):
+def driver_laps(driver_id: DriverCode, year: YearQuery = 2024, round_number: RoundQuery = 8):
     return safe(lambda: {"driver": driver_id.upper(),
         "laps": [r for r in laps(year, round_number)[1] if r["driver"] == driver_id.upper()]})
 
 @router.get("/drivers/{driver_id}/telemetry", tags=["Drivers"], summary="Get driver telemetry", response_model=TelemetryResponse)
 def driver_telemetry(driver_id: DriverCode, lap: int = Query(..., ge=1), session: Session = "R",
-                     year: int = Query(2024, ge=FIRST_SEASON, le=2100),
-                     round_number: int = Query(8, alias="round", ge=1, le=40)):
+                     year: YearQuery = 2024,
+                     round_number: RoundQuery = 8):
     return safe(lambda: lap_telemetry(year, round_number, driver_id, lap, session))
 
 # TEAMS
 @router.get("/teams", tags=["Teams"], summary="List teams")
-def teams(year: int = 2024, round_number: int = Query(8, alias="round")):
+def teams(year: YearQuery = 2024, round_number: RoundQuery = 8):
     def work():
         grouped = defaultdict(list)
         for r in results(year, round_number)[1]:
@@ -124,12 +132,12 @@ def teams(year: int = 2024, round_number: int = Query(8, alias="round")):
     return safe(work)
 
 @router.get("/teams/{team_id}", tags=["Teams"], summary="Get team profile")
-def team(team_id: str, year: int = 2024, round_number: int = Query(8, alias="round")):
+def team(team_id: str, year: YearQuery = 2024, round_number: RoundQuery = 8):
     return safe(lambda: {"team": team_id,
         "drivers": [r for r in results(year, round_number)[1] if (r["team"] or "").lower() == team_id.lower()]})
 
 @router.get("/teams/{team_id}/results", tags=["Teams"], summary="Get team results")
-def team_results(team_id: str, year: int = 2024, round_number: int = Query(8, alias="round")):
+def team_results(team_id: str, year: YearQuery = 2024, round_number: RoundQuery = 8):
     return safe(lambda: {"team": team_id,
         "results": [r for r in results(year, round_number)[1] if (r["team"] or "").lower() == team_id.lower()]})
 
@@ -153,7 +161,7 @@ def standings_history(year: Year):
     return safe(lambda: standings_progression(year))
 
 @router.get("/analytics/pace", tags=["Analytics"], summary="Analyse race pace")
-def pace(year: int = 2024, round_number: int = Query(8, alias="round")):
+def pace(year: YearQuery = 2024, round_number: RoundQuery = 8):
     return safe(lambda: {"metrics": pace_data(year, round_number)})
 
 @router.post("/analytics/driver-comparison", tags=["Analytics"], summary="Compare two drivers")
@@ -163,7 +171,7 @@ def comparison(body: DriverComparison):
                                      body.driver_b.upper(): pace_data(body.year, body.round).get(body.driver_b.upper())}})
 
 @router.get("/analytics/sector-times", tags=["Analytics"], summary="Get best sector times")
-def sectors(year: int = 2024, round_number: int = Query(8, alias="round")):
+def sectors(year: YearQuery = 2024, round_number: RoundQuery = 8):
     def work():
         out = {}
         for r in laps(year, round_number)[1]:
@@ -179,12 +187,14 @@ def sectors(year: int = 2024, round_number: int = Query(8, alias="round")):
     return safe(work)
 
 @router.get("/analytics/tyre-strategy", tags=["Analytics"], summary="Analyse tyre strategy")
-def tyre_strategy(year: int = 2024, round_number: int = Query(8, alias="round")):
-    rows = laps(year, round_number)[1]
-    g = defaultdict(list)
-    for r in rows:
-        if r["driver"] and r["compound"]: g[r["driver"]].append(r["compound"])
-    return {"strategy": {d: list(dict.fromkeys(v)) for d, v in g.items()}}
+def tyre_strategy(year: YearQuery = 2024, round_number: RoundQuery = 8):
+    def work():
+        rows = laps(year, round_number)[1]
+        g = defaultdict(list)
+        for r in rows:
+            if r["driver"] and r["compound"]: g[r["driver"]].append(r["compound"])
+        return {"strategy": {d: list(dict.fromkeys(v)) for d, v in g.items()}}
+    return safe(work)
 
 def _stint_laps(year, round_number):
     """Laps per (driver, stint), in lap order."""
@@ -195,7 +205,7 @@ def _stint_laps(year, round_number):
     return out
 
 @router.get("/analytics/stints", tags=["Analytics"], summary="Analyse tyre stints")
-def stints(year: int = 2024, round_number: int = Query(8, alias="round")):
+def stints(year: YearQuery = 2024, round_number: RoundQuery = 8):
     def work():
         out = defaultdict(list)
         for (driver, stint), rows in _stint_laps(year, round_number).items():
@@ -215,7 +225,7 @@ def _slope(points):
     return None if den == 0 else sum((x - mx) * (y - my) for x, y in points) / den
 
 @router.get("/analytics/degradation", tags=["Analytics"], summary="Estimate tyre degradation")
-def degradation(year: int = 2024, round_number: int = Query(8, alias="round")):
+def degradation(year: YearQuery = 2024, round_number: RoundQuery = 8):
     """Seconds lost per lap of tyre age for each long stint (fuel corrected); positive means the tyre is fading."""
     def work():
         stint_laps = _stint_laps(year, round_number)
@@ -236,21 +246,25 @@ def degradation(year: int = 2024, round_number: int = Query(8, alias="round")):
     return safe(work)
 
 @router.get("/analytics/position-changes", tags=["Analytics"], summary="Calculate position changes")
-def position_changes(year: int = 2024, round_number: int = Query(8, alias="round")):
-    rows = laps(year, round_number)[1]
-    first, last = {}, {}
-    for r in rows:
-        if r["driver"] and r["position"] and r["lap_number"]:
-            first.setdefault(r["driver"], r["position"]); last[r["driver"]] = r["position"]
-    return {"position_changes": {d: {"start_position": first[d], "finish_position": last[d],
-            "positions_gained": first[d]-last[d]} for d in first}}
+def position_changes(year: YearQuery = 2024, round_number: RoundQuery = 8):
+    def work():
+        rows = laps(year, round_number)[1]
+        first, last = {}, {}
+        for r in rows:
+            if r["driver"] and r["position"] and r["lap_number"]:
+                first.setdefault(r["driver"], r["position"]); last[r["driver"]] = r["position"]
+        return {"position_changes": {d: {"start_position": first[d], "finish_position": last[d],
+                "positions_gained": first[d]-last[d]} for d in first}}
+    return safe(work)
 
 @router.get("/analytics/gap-analysis", tags=["Analytics"], summary="Calculate pace gaps")
-def gaps(year: int = 2024, round_number: int = Query(8, alias="round")):
-    m = pace_data(year, round_number)
-    best = min((x["median_lap_seconds"] for x in m.values()), default=None)
-    return {"reference_median_seconds": best,
-            "gaps": {d: x["median_lap_seconds"]-best for d, x in m.items()} if best else {}}
+def gaps(year: YearQuery = 2024, round_number: RoundQuery = 8):
+    def work():
+        m = pace_data(year, round_number)
+        best = min((x["median_lap_seconds"] for x in m.values()), default=None)
+        return {"reference_median_seconds": best,
+                "gaps": {d: x["median_lap_seconds"]-best for d, x in m.items()} if best else {}}
+    return safe(work)
 
 # TELEMETRY
 def lap_telemetry(year, round_number, driver, lap, session):
@@ -308,18 +322,21 @@ def ai_ask(body: AskRequest):
             "sources": ["APEX analytics API"]}
 
 @router.post("/ai/race-summary", tags=["AI Analyst"], summary="Generate race summary")
-def ai_summary(year: int = 2024, round_number: int = Query(8, alias="round")):
+def ai_summary(year: YearQuery = 2024, round_number: RoundQuery = 8):
     return safe(lambda: {"answer": f"{race(year, round_number)['event_name']} race summary: winner was "
                                     f"{results(year, round_number)[1][0]['full_name']}.",
                          "sources": ["OpenF1 race results"]})
 
 @router.post("/ai/driver-analysis", tags=["AI Analyst"], summary="Generate driver analysis")
-def ai_driver(driver_id: str, year: int = 2024, round_number: int = Query(8, alias="round")):
-    return safe(lambda: {"answer": str(next(r for r in results(year, round_number)[1]
-                                             if r["driver_id"] == driver_id.upper())),
-                         "sources": ["OpenF1 session results"]})
+def ai_driver(driver_id: str = Query(..., min_length=2, max_length=3), year: YearQuery = 2024, round_number: RoundQuery = 8):
+    def work():
+        match = next((r for r in results(year, round_number)[1] if r["driver_id"] == driver_id.upper()), None)
+        if not match:
+            raise HTTPException(404, {"code": "not_found", "message": "Driver not found"})
+        return {"answer": str(match), "sources": ["OpenF1 session results"]}
+    return safe(work)
 
 @router.post("/ai/strategy-analysis", tags=["AI Analyst"], summary="Generate strategy analysis")
-def ai_strategy(year: int = 2024, round_number: int = Query(8, alias="round")):
+def ai_strategy(year: YearQuery = 2024, round_number: RoundQuery = 8):
     return {"answer": "Use /analytics/tyre-strategy for structured strategy evidence.",
             "sources": ["/api/v1/analytics/tyre-strategy"]}
