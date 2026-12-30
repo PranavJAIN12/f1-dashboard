@@ -1,56 +1,72 @@
 # APEX — Production Readiness & Deployment Status
 
 Last updated: 2026-12-30  
-Branch: `feat/production-readiness-cloudflare` (branched from `origin/main` @ `e33b165`)  
+Branch: `feat/production-readiness-cloudflare` (PR #12 merged to `main`; local fix pending for `eslint.config.mjs` formatting)  
 Target deadline: 2026-12-31
 
 ## Actual Architecture (Verified from Source)
 
-- **Frontend (`apps/web`)**: Next.js `16.5.3` (upgraded from `16.3.4` to fix critical CVEs and match OpenNext peer dep), React `19.1.0`, TypeScript (strict), Tailwind CSS `3.4.17`, Recharts `3.10.1`, Zod `4.6.7`, `@t3-oss/env-nextjs`, Radix Dialog/Slot, Geist fonts.
+- **Frontend (`apps/web`)**: Next.js `16.5.3`, React `19.1.0`, TypeScript (strict), Tailwind CSS `3.4.17`, Recharts `3.10.1`, Zod `4.6.7`, `@t3-oss/env-nextjs`, Radix Dialog/Slot, Geist fonts.
 - **Backend (`services/data-engine`)**: FastAPI (`>=0.115`), Uvicorn, `httpx`, `pydantic` v2, `pandas>=2.2`, `numpy>=2`, `truststore`, `mcp>=2.0` (19 MCP tools + Ollama SSE chat + RAG over `knowledge/*.md`).
-- **External Data Provider**: **OpenF1 API** (`https://api.openf1.org/v1`) only (2023+ historical sessions, 30 req/min free tier). Jolpica-F1 is not used in code.
+- **External Data Provider**: **OpenF1 API** (`https://api.openf1.org/v1`) only (2023+ historical sessions, 30 req/min free tier).
 - **Database**: `database/migrations/001_initial.sql` PostgreSQL/Supabase schema scaffold exists; **not queried by the FastAPI runtime** (preserved untouched).
 - **Caching**: Disk JSON cache (`OPENF1_CACHE_DIR`, atomic writes) + bounded in-memory LRU fallback (`128` entries) + single-flight lock + token-bucket throttling (28 req/min, 0.4s gap) + bounded MCP tool cache (`128` entries, 10 min TTL).
-- **Cloudflare Packaging**: `@opennextjs/cloudflare@1.21.2` + `wrangler@4.177.0` (`apps/web/wrangler.jsonc`, `apps/web/open-next.config.ts`). Verified via OpenNext build + `wrangler deploy --dry-run`.
+- **Cloudflare Packaging**: `@opennextjs/cloudflare@1.21.2` + `wrangler@4.177.0` (`apps/web/wrangler.jsonc`, `apps/web/open-next.config.ts`). Verified via OpenNext build + `wrangler deploy --dry-run` (`5821.91 KiB` raw / **`1241.62 KiB` gzipped**, 38 assets).
 
-## Cloudflare Free-Tier Verification
+## Verified Free-Tier Backend Hosting Options (2026 Terms — No Card Required)
 
-- **Frontend bundle**: `5821.91 KiB` raw / **`1241.62 KiB` gzipped** + 38 static assets — fits within Cloudflare Workers Free's 3 MiB compressed limit.
-- **Free-plan caveats**: Workers Free enforces a **10 ms active CPU limit** per invocation (network wait excluded). Live deployment requires authenticating Wrangler (`npx wrangler login`) or setting GitHub secrets (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`).
-- **Backend (`services/data-engine`)**: Kept as non-root Dockerized FastAPI because `pandas`, `numpy`, `mcp`, `truststore`, and `threading.Lock` are not reliable on Cloudflare Python Workers Free (Pyodide/Wasm, 10 ms CPU, 128 MB RAM, no real `threading`, ephemeral FS).
+| Provider | Docker + FastAPI | Credit Card Required? | Current Free Limits & Caveats | Recommendation |
+| --- | --- | --- | --- | --- |
+| **Render** | Yes (native `Dockerfile`) | **No** | 750 free instance hrs/mo, `0.1 CPU`, `512 MB RAM`. Spins down after 15 min idle (~50–60s cold start). Ephemeral disk (covered by in-memory LRU cache fallback). Overages suspend service rather than charging. Note: set `PORT=8000` env var on Render since `Dockerfile` listens on `8000`. | **Recommended** |
+| **Railway** | Yes | No (GitHub signup) | Limited initial trial ($5 / 30 days) / small free allocation; less reliable as a standing 24/7 host than Render's 750 hrs/mo. | Fallback only |
+| **Hugging Face Spaces** | Paid only | **Yes** (PRO $9/mo) | New Docker/Gradio Spaces require PRO plan; only Static HTML Spaces are free. | Do not use |
+| **Koyeb** | Yes | **Yes** | Card required + temporary $29 pre-auth hold. | Do not use |
+| **Fly.io** | Yes | **Yes** (for ongoing) | $1 short trial without card; monthly $5 credit requires a card. | Do not use |
 
-## Phase Tracker
+## CI Status (After PR #12 Merge)
 
-- [x] **Phase 1: Repository audit & implementation plan**
-- [x] **Phase 2: Prioritized code improvements**
-  - Backend: structured JSON logging, `X-Request-ID`, security headers, `/ready`, safe CORS, generic 500 error handling, query/body validation bounds, exponential retry backoff, atomic disk cache + bounded in-memory LRU fallback, `ENABLE_AI_CHAT` kill switch, bounded MCP `_tool_cache`.
-  - Frontend: `NEXT_PUBLIC_ENABLE_AI_CHAT=false` feature flag (hides Chat nav, disables `/chat` API calls, updates Overview card, preserves all chat/MCP/RAG code), `error.tsx`, `global-error.tsx`, `not-found.tsx`, security headers + `poweredByHeader: false`, upgraded Next.js `16.3.4 -> 16.5.3` + `npm audit fix --omit=dev` (0 prod vulnerabilities).
-  - Docker: multi-stage non-root Dockerfiles (`apps/web/Dockerfile`, `services/data-engine/Dockerfile`), `.dockerignore` files, `docker-compose.yml` with healthchecks and cache volume.
-- [x] **Phase 3: Testing, debugging & verification**
-  - Backend `python -m compileall -q app`: EXIT 0
-  - Backend `python -m pytest -q`: **32 passed, 1 warning** (up from 26 baseline)
-  - Frontend `npm audit --omit=dev`: **0 vulnerabilities** (down from critical Next.js CVEs)
-  - Frontend `npm run lint`: **0 errors, 0 warnings**
-  - Frontend `npm run typecheck`: **PASS**
-  - Frontend `npm test`: **5/5 passed** (`tests/format.test.mjs`)
-  - Frontend `npm run build` (Next.js 16.5.3 Turbopack): **PASS**
-  - Prettier on touched files (`--end-of-line auto`): **PASS** (full-repo `format:check` flags CRLF checkout on Windows)
-- [x] **Phase 4: Cloudflare preparation, CI/CD & documentation**
-  - `npx @opennextjs/cloudflare build`: **PASS** (`Worker saved in .open-next/worker.js`)
-  - `npx wrangler deploy --dry-run`: **PASS** (`1241.62 KiB` gzipped, 38 assets)
-  - GitHub Actions updated: `.github/workflows/web.yml`, `.github/workflows/data-engine.yml`, added `.github/workflows/deploy-cloudflare.yml`
-  - Documentation updated: `README.md`, `docs/DEPLOYMENT.md`
-  - Live Cloudflare deploy: **Blocked pending Cloudflare authentication** (no account logged in, no secrets set)
+- `Data Engine CI` (PR #12 & `main`): **PASS** (`21s`).
+- `Web CI` (PR #12 & `main`) & `Deploy Web to Cloudflare` (`main`): **FAIL** on one step only — `npm run format:check` flagged `apps/web/eslint.config.mjs` (line exceeded `printWidth: 100` by 3 chars). Fixed locally; awaiting user authorization to push & merge.
+- All other web checks (`lint`, `typecheck`, `test`, `build`, OpenNext build, `wrangler deploy --dry-run`) passed previously.
 
-## Remaining Manual Steps to Go Live
+## Exact Remaining Deployment Checklist
 
-1. Authenticate with Cloudflare free account (no card): `cd apps/web && npx wrangler login`
-2. Host `services/data-engine` Docker image on a free container host (verify current no-card terms) and note its HTTPS URL. Set backend `CORS_ORIGINS` to your `*.workers.dev` URL and `ENABLE_AI_CHAT=false`.
-3. Set `DATA_ENGINE_URL` secret via `npx wrangler secret put DATA_ENGINE_URL` and deploy:
-   `NEXT_PUBLIC_DATA_ENGINE_URL=<backend-url> NEXT_PUBLIC_ENABLE_AI_CHAT=false npx @opennextjs/cloudflare build && npx wrangler deploy`
-4. Add GitHub secrets (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`) and vars (`DATA_ENGINE_URL`, `NEXT_PUBLIC_DATA_ENGINE_URL`) to enable automatic CI/CD deploys.
-5. (Optional) Run `docker compose build && docker compose up -d` on a machine with Docker installed to verify container startup locally.
+1. **Fix CI on `main` (needs your approval to push):** Push the 1-line Prettier fix in `apps/web/eslint.config.mjs` (plus this updated `PROJECT_STATUS.md`) via PR or direct push so `Web CI` and `Deploy Web to Cloudflare` go green.
+2. **Deploy Backend on Render Free (no card):**
+   - Sign up at https://render.com with GitHub (skip adding any payment card).
+   - **New → Web Service** → connect `PranavJAIN12/f1-dashboard`, branch `main`.
+   - Runtime: **Docker** · Root Directory: `services/data-engine` · Dockerfile Path: `Dockerfile`.
+   - Instance Type: **Free** (`$0/month`).
+   - Environment Variables:
+     - `PORT` = `8000`
+     - `ENABLE_AI_CHAT` = `false`
+     - `LOG_LEVEL` = `INFO`
+     - `CORS_ORIGINS` = `http://localhost:3000` (update to `https://<your-worker>.workers.dev` after step 4).
+   - Verify: `https://<your-service>.onrender.com/health` and `/ready`.
+3. **Authenticate Cloudflare Free (no card):**
+   - Create/verify free account at https://dash.cloudflare.com (no card required).
+   - Run locally: `cd apps/web && npx wrangler login`
+4. **Deploy Frontend to Cloudflare Workers Free (`*.workers.dev`):**
+   - `cd apps/web`
+   - `npx wrangler secret put DATA_ENGINE_URL` → paste `https://<your-service>.onrender.com`
+   - PowerShell:
+     ```powershell
+     $env:NEXT_PUBLIC_DATA_ENGINE_URL="https://<your-service>.onrender.com"
+     $env:NEXT_PUBLIC_ENABLE_AI_CHAT="false"
+     npx @opennextjs/cloudflare build
+     npx wrangler deploy
+     ```
+   - Note the returned `https://apex-f1-web.<subdomain>.workers.dev` URL.
+5. **Finalize CORS & Automated CI/CD:**
+   - Update Render `CORS_ORIGINS` to `https://apex-f1-web.<subdomain>.workers.dev`.
+   - In GitHub (`Settings → Secrets and variables → Actions`):
+     - Secrets: `CLOUDFLARE_API_TOKEN` (least-privilege: Account → Workers Scripts → Edit, Account Settings → Read), `CLOUDFLARE_ACCOUNT_ID`.
+     - Variables: `DATA_ENGINE_URL`, `NEXT_PUBLIC_DATA_ENGINE_URL` (both set to the Render HTTPS URL).
+6. **Live Verification:**
+   - Open `https://apex-f1-web.<subdomain>.workers.dev`, check Overview, Races, Standings, Telemetry, Analytics, and confirm Chat is hidden / `/chat` shows disabled notice.
 
-## Classification
+## Known Caveats
 
-**Deployment-ready but awaiting credentials** (frontend OpenNext Cloudflare bundle built and dry-run verified at 1.21 MiB gzipped; backend hardened, tested, and Dockerized; no Cloudflare login or backend host URL available in this environment).
+- Cloudflare Workers Free enforces a **10 ms active CPU limit** per invocation (network wait excluded); watch `npx wrangler tail apex-f1-web` after launch.
+- Render Free spins down after 15 minutes idle; first request after idle takes ~50–60s.
+- `apps/web/AGENTS.md` was auto-generated/updated locally by Next.js 16.5.3 `next dev` (uncommitted).
