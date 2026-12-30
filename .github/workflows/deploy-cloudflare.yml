@@ -2,7 +2,7 @@ name: Deploy Web to Cloudflare
 
 on:
   push:
-    branches: [main]
+    branches: [prod]
     paths:
       - "apps/web/**"
       - ".github/workflows/deploy-cloudflare.yml"
