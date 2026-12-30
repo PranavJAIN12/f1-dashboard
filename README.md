@@ -116,6 +116,8 @@ Environment variables are validated in `apps/web/env.ts` (`@t3-oss/env-nextjs` +
 | ----------------------------- | -------------------------- | ----------------------- |
 | `DATA_ENGINE_URL`             | Server only (never bundled) | `http://localhost:8000` |
 | `NEXT_PUBLIC_DATA_ENGINE_URL` | Public (inlined at build)  | `http://localhost:8000` |
+| `NEXT_PUBLIC_ENABLE_AI_CHAT`  | Public (inlined at build)  | `false`                 |
+| `DEFAULT_SEASON`              | Server only                | `2026`                  |
 
 Empty values (`VAR=`) are treated as unset. Do not store secrets in `NEXT_PUBLIC_` variables.
 
@@ -125,6 +127,7 @@ Quality checks (run from `apps/web`):
 npm run format:check   # Prettier (use `npm run format` to fix)
 npm run lint           # ESLint flat config (eslint-config-next + TypeScript rules)
 npm run typecheck      # next typegen && tsc --noEmit (strict mode)
+npm test               # Node 24 unit tests (format/utils)
 npm run build          # production build
 ```
 
@@ -161,8 +164,21 @@ Backend environment variables (`services/data-engine`):
 
 | Variable           | Default                     | Purpose                         |
 | ------------------ | --------------------------- | ------------------------------- |
-| `OPENF1_CACHE_DIR` | `.openf1-cache`             | Disk cache for OpenF1 responses |
+| `OPENF1_CACHE_DIR` | `.openf1-cache`             | Disk cache for OpenF1 responses (falls back to in-memory LRU if unavailable) |
 | `OPENF1_BASE_URL`  | `https://api.openf1.org/v1` | Override the API base URL       |
 | `CORS_ORIGINS`     | `http://localhost:3000`     | Comma-separated allowed origins |
+| `ENABLE_AI_CHAT`   | `true` (`false` in prod)    | Enable/disable `/api/v1/chat*` endpoints (returns HTTP 503 when disabled) |
+| `LOG_LEVEL`        | `INFO`                      | Structured JSON logging level   |
+
+Health endpoints: `GET /health` (liveness) and `GET /ready` (readiness, reports cache mode and AI chat flag without exposing secrets).
+
+## Docker & Cloudflare Deployment
+
+See **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)** for complete instructions covering:
+- Local production stack via `docker compose up -d` (multi-stage non-root images with health checks)
+- Free-plan **Cloudflare Workers** frontend deployment (`@opennextjs/cloudflare` + `apps/web/wrangler.jsonc`)
+- Why the FastAPI + `pandas`/`numpy`/`mcp` backend stays containerized instead of running on Python Workers Free
+- GitHub Actions CI/CD (`.github/workflows/deploy-cloudflare.yml`)
+- Observability, troubleshooting, and re-enabling the local Ollama AI assistant
 
 Live endpoints are API contracts for the later live-ingestion phase.

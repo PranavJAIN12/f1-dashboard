@@ -1,0 +1,49 @@
+services:
+  data-engine:
+    build:
+      context: ./services/data-engine
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      OPENF1_CACHE_DIR: /app/cache
+      ENABLE_AI_CHAT: ${ENABLE_AI_CHAT:-false}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - openf1_cache:/app/cache
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  web:
+    build:
+      context: ./apps/web
+      args:
+        DATA_ENGINE_URL: http://data-engine:8000
+        NEXT_PUBLIC_DATA_ENGINE_URL: ${NEXT_PUBLIC_DATA_ENGINE_URL:-http://localhost:8000}
+        NEXT_PUBLIC_ENABLE_AI_CHAT: ${NEXT_PUBLIC_ENABLE_AI_CHAT:-false}
+        DEFAULT_SEASON: ${DEFAULT_SEASON:-2026}
+    restart: unless-stopped
+    depends_on:
+      data-engine:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    environment:
+      DATA_ENGINE_URL: http://data-engine:8000
+      NEXT_PUBLIC_DATA_ENGINE_URL: ${NEXT_PUBLIC_DATA_ENGINE_URL:-http://localhost:8000}
+      NEXT_PUBLIC_ENABLE_AI_CHAT: ${NEXT_PUBLIC_ENABLE_AI_CHAT:-false}
+      DEFAULT_SEASON: ${DEFAULT_SEASON:-2026}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  openf1_cache:

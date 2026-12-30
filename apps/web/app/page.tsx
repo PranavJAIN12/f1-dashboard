@@ -78,8 +78,12 @@ const features: Feature[] = [
         label: "Chat",
         href: "/chat",
         icon: MessageSquare,
-        text: "Ask the F1 assistant about races, drivers and rules. Runs on a local Ollama model.",
-        tag: { label: "Available", variant: "accent" },
+        text: env.NEXT_PUBLIC_ENABLE_AI_CHAT
+            ? "Ask the F1 assistant about races, drivers and rules. Runs on a local Ollama model."
+            : "Ollama-powered F1 assistant is disabled in the public release and preserved for local use.",
+        tag: env.NEXT_PUBLIC_ENABLE_AI_CHAT
+            ? { label: "Available", variant: "accent" }
+            : { label: "Disabled", variant: "outline" },
     },
     {
         label: "Live",

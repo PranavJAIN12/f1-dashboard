@@ -8,7 +8,13 @@ import { Brand, NavigationContent } from "@/components/shell/sidebar";
 
 type ApiLink = { label: string; href: string };
 
-export function MobileNav({ apiLinks }: { apiLinks: ApiLink[] }) {
+export function MobileNav({
+    apiLinks,
+    enableAiChat = false,
+}: {
+    apiLinks: ApiLink[];
+    enableAiChat?: boolean;
+}) {
     const [open, setOpen] = useState(false);
 
     // The persistent sidebar takes over at lg, so a still-open modal would be stale.
@@ -47,7 +53,11 @@ export function MobileNav({ apiLinks }: { apiLinks: ApiLink[] }) {
                     <Dialog.Description className="sr-only">
                         Navigate between APEX sections.
                     </Dialog.Description>
-                    <NavigationContent apiLinks={apiLinks} onNavigate={() => setOpen(false)} />
+                    <NavigationContent
+                        apiLinks={apiLinks}
+                        enableAiChat={enableAiChat}
+                        onNavigate={() => setOpen(false)}
+                    />
                 </Dialog.Content>
             </Dialog.Portal>
         </Dialog.Root>

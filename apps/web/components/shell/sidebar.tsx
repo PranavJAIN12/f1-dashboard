@@ -17,16 +17,18 @@ export function Brand() {
 // Shared by the desktop sidebar and the mobile drawer so both stay identical.
 export function NavigationContent({
     apiLinks,
+    enableAiChat = false,
     onNavigate,
 }: {
     apiLinks: ApiLink[];
+    enableAiChat?: boolean;
     onNavigate?: () => void;
 }) {
     return (
         <>
             <nav aria-label="Primary">
                 <p className="label mb-2 px-3">Workspace</p>
-                <NavLinks onNavigate={onNavigate} />
+                <NavLinks enableAiChat={enableAiChat} onNavigate={onNavigate} />
             </nav>
             <nav aria-label="API documentation" className="mt-6">
                 <p className="label mb-2 px-3">API</p>
@@ -51,13 +53,19 @@ export function NavigationContent({
     );
 }
 
-export function Sidebar({ apiLinks }: { apiLinks: ApiLink[] }) {
+export function Sidebar({
+    apiLinks,
+    enableAiChat = false,
+}: {
+    apiLinks: ApiLink[];
+    enableAiChat?: boolean;
+}) {
     return (
         <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col overflow-y-auto border-r bg-surface px-3 py-6 lg:flex">
             <div className="mb-8 px-3">
                 <Brand />
             </div>
-            <NavigationContent apiLinks={apiLinks} />
+            <NavigationContent apiLinks={apiLinks} enableAiChat={enableAiChat} />
         </aside>
     );
 }

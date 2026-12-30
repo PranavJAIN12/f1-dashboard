@@ -27,6 +27,10 @@ export const primaryNav: NavItem[] = [
     { label: "Guide", href: "/guide", icon: BookOpen },
 ];
 
+export function getPrimaryNav(enableAiChat: boolean): NavItem[] {
+    return enableAiChat ? primaryNav : primaryNav.filter((item) => item.href !== "/chat");
+}
+
 // Same destinations the original sidebar linked to, derived from the configured engine URL.
 export function apiLinks(engineUrl: string) {
     return [

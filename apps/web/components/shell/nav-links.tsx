@@ -3,14 +3,21 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
-import { isActivePath, primaryNav } from "@/lib/navigation";
+import { getPrimaryNav, isActivePath } from "@/lib/navigation";
 
-export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
+export function NavLinks({
+    enableAiChat = false,
+    onNavigate,
+}: {
+    enableAiChat?: boolean;
+    onNavigate?: () => void;
+}) {
     const pathname = usePathname();
+    const items = getPrimaryNav(enableAiChat);
 
     return (
         <ul className="grid gap-1">
-            {primaryNav.map(({ label, href, icon: Icon }) => {
+            {items.map(({ label, href, icon: Icon }) => {
                 const active = isActivePath(pathname, href);
                 return (
                     <li key={href}>
