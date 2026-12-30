@@ -1,5 +1,7 @@
 node_modules/
 .next/
+.open-next/
+.wrangler/
 *.tsbuildinfo
 .venv/
 __pycache__/

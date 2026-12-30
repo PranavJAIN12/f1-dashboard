@@ -1,0 +1,11 @@
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.openf1-cache/
+.fastf1-cache/
+.env*
+!.env.example
+tests/
+*.log
